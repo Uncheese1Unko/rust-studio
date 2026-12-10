@@ -1,0 +1,56 @@
+# 事後取得: base e313559 のコードに、新規テスト（tests/api_tests.rs）だけを適用して実行した出力
+# コマンド: cargo test -p studio-api --test api_tests（scratch worktree、CARGO_TARGET_DIR は別）
+# 取得日: 2026-12-10
+
+   Compiling studio-api v0.1.0 (/tmp/scratch-red-102/crates/studio-api)
+error[E0599]: no associated function or constant named `from_project_file` found for struct `ApiState` in the current scope
+   --> crates/studio-api/tests/api_tests.rs:369:27
+    |
+369 |     let state = ApiState::from_project_file(&path).unwrap();
+    |                           ^^^^^^^^^^^^^^^^^ associated function or constant not found in `ApiState`
+    |
+note: if you're trying to build a new `ApiState`, consider using `ApiState::new` which returns `ApiState`
+   --> crates/studio-api/src/lib.rs:30:5
+    |
+ 30 |     pub fn new(project: Project) -> Self {
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0599]: no associated function or constant named `from_project_file` found for struct `ApiState` in the current scope
+   --> crates/studio-api/tests/api_tests.rs:380:27
+    |
+380 |     let state = ApiState::from_project_file(&path).unwrap();
+    |                           ^^^^^^^^^^^^^^^^^ associated function or constant not found in `ApiState`
+    |
+note: if you're trying to build a new `ApiState`, consider using `ApiState::new` which returns `ApiState`
+   --> crates/studio-api/src/lib.rs:30:5
+    |
+ 30 |     pub fn new(project: Project) -> Self {
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0599]: no associated function or constant named `from_project_file` found for struct `ApiState` in the current scope
+   --> crates/studio-api/tests/api_tests.rs:400:23
+    |
+400 |     assert!(ApiState::from_project_file(&missing).is_err());
+    |                       ^^^^^^^^^^^^^^^^^ associated function or constant not found in `ApiState`
+    |
+note: if you're trying to build a new `ApiState`, consider using `ApiState::new` which returns `ApiState`
+   --> crates/studio-api/src/lib.rs:30:5
+    |
+ 30 |     pub fn new(project: Project) -> Self {
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0599]: no associated function or constant named `from_project_file` found for struct `ApiState` in the current scope
+   --> crates/studio-api/tests/api_tests.rs:404:23
+    |
+404 |     assert!(ApiState::from_project_file(&broken).is_err());
+    |                       ^^^^^^^^^^^^^^^^^ associated function or constant not found in `ApiState`
+    |
+note: if you're trying to build a new `ApiState`, consider using `ApiState::new` which returns `ApiState`
+   --> crates/studio-api/src/lib.rs:30:5
+    |
+ 30 |     pub fn new(project: Project) -> Self {
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+For more information about this error, try `rustc --explain E0599`.
+error: could not compile `studio-api` (test "api_tests") due to 4 previous errors
+exit: 101

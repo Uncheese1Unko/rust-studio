@@ -343,3 +343,65 @@ fn undo_on_empty_history_is_a_noop_not_an_error() {
     let value: serde_json::Value = serde_json::from_str(&res.body).unwrap();
     assert_eq!(value["redone"], false);
 }
+
+// --- プロジェクトファイルの読み込み（Issue #102、ADR-0010） ---
+
+fn temp_project_path(tag: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("studio-api-test-{}-{tag}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.join("project.json")
+}
+
+#[test]
+fn from_project_file_serves_the_saved_state() {
+    let path = temp_project_path("serves");
+    let mut project = Project::new("from file");
+    studio_core::apply(
+        &mut project,
+        &studio_core::Command::AddTrack {
+            name: "V1".to_string(),
+            kind: studio_core::TrackKind::Video,
+        },
+    )
+    .unwrap();
+    project.save_to_path(&path).unwrap();
+
+    let state = ApiState::from_project_file(&path).unwrap();
+    // GET /project はファイルの内容と一致する（ダンプ形式は同一）
+    assert_eq!(get_dump(&state), project.dump_json());
+}
+
+#[test]
+fn from_project_file_does_not_write_back_after_commands() {
+    let path = temp_project_path("no-writeback");
+    Project::new("on disk").save_to_path(&path).unwrap();
+    let before = std::fs::read_to_string(&path).unwrap();
+
+    let state = ApiState::from_project_file(&path).unwrap();
+    let res = handle_request(
+        &state,
+        &req(
+            "POST",
+            "/commands",
+            r#"{"type":"add_track","name":"A1","kind":"audio"}"#,
+        ),
+    );
+    assert_eq!(res.status, 200);
+
+    // メモリ内のみ: API 上は変わるが、ファイルは書き換えない
+    let dump: serde_json::Value = serde_json::from_str(&get_dump(&state)).unwrap();
+    assert_eq!(dump["tracks"].as_array().unwrap().len(), 1);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+}
+
+#[test]
+fn from_project_file_rejects_missing_and_broken_files() {
+    let missing = temp_project_path("missing");
+    assert!(ApiState::from_project_file(&missing).is_err());
+
+    let broken = temp_project_path("broken");
+    std::fs::write(&broken, "{ not json").unwrap();
+    assert!(ApiState::from_project_file(&broken).is_err());
+    // 読めなかったファイルには触れない
+    assert_eq!(std::fs::read_to_string(&broken).unwrap(), "{ not json");
+}

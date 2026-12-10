@@ -1,0 +1,18 @@
+== 1. MCP でファイルを作る（トラック・クリップ・ノート・Sampler 音色・割り当て）
+{'name': 'untitled', 'tracks': 1, 'tones': 1, 'bpm': 120.0, 'next_id': 4}
+track.tone_id = 3 notes = 1 tones = [{'type': 'sampler', 'source': 'stem.wav', 'root_note': 60}]
+== 2. --project-file 付きで起動し GET /project を取る
+GET /project == file: OK
+== 3. コマンド適用 → API のダンプは変わるが、ファイルは変わらない（メモリ内のみ）
+{"created_id":4,"ok":true}
+tracks in API: 2
+file unchanged: OK
+== 4. ファイル未指定は空のプロジェクト
+no flag -> empty untitled: OK
+== 5. 存在しない／壊れたファイルはエラー終了（空で始めない）
+error: cannot load project file /tmp/tmp.LFD4IckyjC/nope.json: failed to access project file: No such file or directory (os error 2)
+missing -> exit 1
+error: cannot load project file /tmp/tmp.LFD4IckyjC/bad.json: failed to parse project JSON: key must be a string at line 1 column 3
+broken -> exit 1
+error: --project-file requires a path argument
+no arg -> exit 2

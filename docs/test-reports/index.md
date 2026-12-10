@@ -95,3 +95,4 @@ PBI の完了時に、受け入れ条件ごとの結果と証拠をここに残�
 | 2026-11-26 | #101 ステムを音色として登録し、抽出メロディが元の音色で鳴る | [issue-0101-tone-registration.md](issue-0101-tone-registration.md) |
 | 2026-11-27 | #104 DAW で再生／一時停止・シーク・先頭／末尾ジャンプができる | [issue-0104-daw-transport.md](issue-0104-daw-transport.md) |
 | 2026-11-27 | #105 動画編集で再生／一時停止・シーク・先頭／末尾ジャンプができる | [issue-0105-video-transport.md](issue-0105-video-transport.md) |
+| 2026-12-10 | #102 studio-api がプロジェクトファイルを読み込める | [issue-0102-api-project-file.md](issue-0102-api-project-file.md) |

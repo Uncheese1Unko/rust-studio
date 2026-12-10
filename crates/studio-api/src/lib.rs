@@ -18,7 +18,7 @@ use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::Mutex;
 
-use studio_core::{Command, History, Project};
+use studio_core::{Command, History, PersistenceError, Project};
 
 /// API が保持するプロジェクト状態（履歴つき）。変更はコマンド経由
 /// でのみ行う。
@@ -31,6 +31,18 @@ impl ApiState {
         ApiState {
             history: Mutex::new(History::new(project)),
         }
+    }
+
+    /// プロジェクトファイル（studio-core の JSON 永続化形式、ADR-0010）
+    /// から状態を読み込んで始める（Issue #102）。
+    ///
+    /// **読み込み専用**: コマンド適用後の状態はメモリ内にのみ保持し、
+    /// ファイルへは書き戻さない。GUI / MCP が共有するファイルを API が
+    /// 上書きしないための保守的な既定（ADR-0025、試験レポート
+    /// issue-0102 参照）。ファイルが無い・読めない場合は空で始めず
+    /// `Err` を返す（観測用 API が誤った空状態を黙って見せないため）。
+    pub fn from_project_file(path: &std::path::Path) -> Result<Self, PersistenceError> {
+        Project::load_from_path(path).map(Self::new)
     }
 }
 
