@@ -51,6 +51,27 @@ impl History {
         }
     }
 
+    /// 複数のコマンドを1つの操作単位として適用する（Issue #90: ピアノロール
+    /// でノートを置くと同時に既定シンセを割り当てる、など）。全部成功したら
+    /// 適用前の状態を1件だけ undo スタックへ積む（Undo 1回で全部戻る）。
+    /// どれか1つでも失敗したら、状態も履歴も一切変えない（先に適用した
+    /// コマンドも巻き戻す）。戻り値は各コマンドが作った ID。
+    pub fn apply_group(&mut self, commands: &[Command]) -> Result<Vec<Option<u64>>, CommandError> {
+        let snapshot = self.project.clone();
+        let mut created = Vec::with_capacity(commands.len());
+        for command in commands {
+            match apply(&mut self.project, command) {
+                Ok(id) => created.push(id),
+                Err(e) => {
+                    self.project = snapshot;
+                    return Err(e);
+                }
+            }
+        }
+        self.push_snapshot(snapshot);
+        Ok(created)
+    }
+
     /// 履歴に積まずにコマンドを適用する（Issue #31: GUI のドラッグの
     /// ように、1つのジェスチャで何度も適用し直す操作の逐次適用用）。
     /// ジェスチャの開始時に控えたスナップショットを、ジェスチャの

@@ -235,3 +235,77 @@ fn commit_replacement_swaps_the_project_as_one_undo_step() {
     assert!(history.redo());
     assert_eq!(history.project().name, "after");
 }
+
+// Issue #90: 複数コマンドを1つの操作単位として適用する（apply_group）。
+
+fn track_with_clip(history: &mut History) -> (u64, u64) {
+    let track_id = history.apply(&add_track("A1")).unwrap().unwrap();
+    let clip_id = history
+        .apply(&Command::AddClip {
+            track_id,
+            name: "c".into(),
+            start_ms: 0,
+            duration_ms: 2_000,
+            source: "demo/c.wav".into(),
+        })
+        .unwrap()
+        .unwrap();
+    (track_id, clip_id)
+}
+
+#[test]
+fn apply_group_is_a_single_undo_step() {
+    let mut history = History::new(Project::new("t"));
+    let (track_id, clip_id) = track_with_clip(&mut history);
+    let before = history.project().dump_json();
+    history
+        .apply_group(&[
+            Command::SetTrackInstrument {
+                track_id,
+                instrument: Some(studio_core::Instrument::default_synth()),
+            },
+            Command::AddNote {
+                clip_id,
+                pitch: 60,
+                start_ms: 0,
+                duration_ms: 500,
+                velocity: 100,
+            },
+        ])
+        .unwrap();
+    let applied = history.project().dump_json();
+    assert_ne!(applied, before);
+    assert!(history.undo());
+    assert_eq!(history.project().dump_json(), before);
+    assert!(history.redo());
+    assert_eq!(history.project().dump_json(), applied);
+}
+
+#[test]
+fn apply_group_failure_changes_neither_state_nor_history() {
+    let mut history = History::new(Project::new("t"));
+    let (track_id, clip_id) = track_with_clip(&mut history);
+    assert!(history.undo()); // redo を1つ積んでおく
+    assert!(history.redo());
+    assert!(history.undo());
+    let before = history.project().dump_json();
+    let can_undo = history.can_undo();
+    let result = history.apply_group(&[
+        Command::SetTrackInstrument {
+            track_id,
+            instrument: Some(studio_core::Instrument::default_synth()),
+        },
+        // 2つ目が失敗する（存在しないクリック）。1つ目も巻き戻る。
+        Command::AddNote {
+            clip_id: clip_id + 999,
+            pitch: 60,
+            start_ms: 0,
+            duration_ms: 500,
+            velocity: 100,
+        },
+    ]);
+    assert!(result.is_err());
+    assert_eq!(history.project().dump_json(), before);
+    assert_eq!(history.can_undo(), can_undo);
+    assert!(history.can_redo(), "失敗したグループは redo を消さない");
+}

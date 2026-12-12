@@ -1,0 +1,21 @@
+   Compiling studio-core v0.1.0 (/home/hatch/workspace/repos/rust-studio-90/crates/studio-core)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.94s
+     Running tests/history_tests.rs (target/debug/build/studio-core/a4e095dbbfdd9ee9/out/history_tests-a4e095dbbfdd9ee9)
+
+running 13 tests
+test apply_group_failure_changes_neither_state_nor_history ... ok
+test commit_replacement_swaps_the_project_as_one_undo_step ... ok
+test failed_command_is_not_recorded ... ok
+test apply_group_is_a_single_undo_step ... ok
+test new_command_clears_redo_stack ... ok
+test record_undo_snapshot_skips_state_equal_to_current ... ok
+test redo_reapplies_undone_state ... ok
+test note_commands_round_trip_through_undo_and_redo ... ok
+test transient_apply_alone_does_not_record_history ... ok
+test undo_redo_on_empty_history_are_noops ... ok
+test undo_restores_previous_project_state ... ok
+test transient_applies_with_recorded_snapshot_undo_as_one_step ... ok
+test history_is_capped_at_100_entries ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
