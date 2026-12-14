@@ -35,13 +35,138 @@ pub fn scripts_dir() -> PathBuf {
 /// （Issue #82 レビュー対応で `studio_scripts::catalog` へ移設）。
 pub use studio_scripts::resolve_script_in;
 
+/// 同じ Lua プレビューを繰り返し表示するとき、素材・スクリプトを
+/// 読み直さない。最後の成功1件だけ保持する。AviUtl 互換形式には
+/// モジュールや外部画像への依存があるため、この早期判定を使わない。
+#[derive(Default)]
+pub struct ScriptPreviewCache {
+    last: Option<(ScriptPreviewKey, PathBuf)>,
+}
+
+#[derive(PartialEq)]
+struct ScriptPreviewKey {
+    base: PathBuf,
+    base_stamp: PreviewFileStamp,
+    script_stamp: PreviewFileStamp,
+    disabled: Option<PreviewFileStamp>,
+    info: studio_scripts::ClipInfo,
+    effect: studio_core::ScriptEffect,
+    scripts_dir: PathBuf,
+    output_dir: PathBuf,
+}
+
+#[derive(PartialEq)]
+struct PreviewFileStamp {
+    len: u64,
+    modified: std::time::SystemTime,
+    #[cfg(unix)]
+    identity: (u64, u64, i64, i64),
+}
+
+impl PreviewFileStamp {
+    fn read(path: &Path) -> std::io::Result<Self> {
+        let metadata = std::fs::metadata(path)?;
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+        Ok(Self {
+            len: metadata.len(),
+            modified: metadata.modified()?,
+            #[cfg(unix)]
+            identity: (
+                metadata.dev(),
+                metadata.ino(),
+                metadata.ctime(),
+                metadata.ctime_nsec(),
+            ),
+        })
+    }
+}
+
+impl ScriptPreviewKey {
+    fn read(base: &Path, clip: &Clip, at_ms: i64, scripts: &Path, out: &Path) -> Option<Self> {
+        let effect = clip.script_effect.as_ref()?;
+        let (reference, _) = studio_scripts::split_reference(&effect.script);
+        let script = resolve_script_in(scripts, reference);
+        if !script.extension()?.to_str()?.eq_ignore_ascii_case("lua") {
+            return None;
+        }
+        // With an absolute script, the input paths can be the same across script
+        // directories, but the effective disabled list can differ.
+        let disabled =
+            match PreviewFileStamp::read(&scripts.join(studio_scripts::DISABLED_FILE_NAME)) {
+                Ok(stamp) => Some(stamp),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+                Err(_) => return None,
+            };
+        Some(Self {
+            base: base.to_path_buf(),
+            base_stamp: PreviewFileStamp::read(base).ok()?,
+            script_stamp: PreviewFileStamp::read(&script).ok()?,
+            disabled,
+            info: script_clip_info(clip, at_ms),
+            effect: effect.clone(),
+            scripts_dir: scripts.to_path_buf(),
+            output_dir: out.to_path_buf(),
+        })
+    }
+}
+
+impl ScriptPreviewCache {
+    pub fn apply(
+        &mut self,
+        base: &Path,
+        clip: &Clip,
+        at_ms: i64,
+        output: &Path,
+    ) -> Result<PathBuf, String> {
+        let scripts = scripts_dir();
+        self.resolve(base, clip, at_ms, &scripts, output, || {
+            apply_script_effect_with_dirs(base, clip, at_ms, &scripts, output)
+        })
+    }
+
+    fn resolve(
+        &mut self,
+        base: &Path,
+        clip: &Clip,
+        at_ms: i64,
+        scripts: &Path,
+        output: &Path,
+        render: impl FnOnce() -> Result<PathBuf, String>,
+    ) -> Result<PathBuf, String> {
+        let key = ScriptPreviewKey::read(base, clip, at_ms, scripts, output);
+        if let (Some(key), Some((last, path))) = (&key, &self.last) {
+            if key == last && path.is_file() {
+                return Ok(path.clone());
+            }
+        }
+        self.last = None;
+        let path = render()?;
+        // Do not cache a result if an input changed during rendering.
+        if let Some(key) = key {
+            if ScriptPreviewKey::read(base, clip, at_ms, scripts, output).as_ref() == Some(&key) {
+                self.last = Some((key, path.clone()));
+            }
+        }
+        Ok(path)
+    }
+}
+
+fn script_clip_info(clip: &Clip, at_ms: i64) -> studio_scripts::ClipInfo {
+    studio_scripts::ClipInfo {
+        name: clip.name.clone(),
+        duration_ms: clip.duration_ms,
+        source: Some(clip.source.clone()),
+        time_ms: at_ms - clip.start_ms,
+    }
+}
+
 /// クリップのスクリプトエフェクトをベースフレームへ適用し、適用後の
 /// PNG パスを返す（Issue #81）。プレビューと書き出しで共通の規則に
 /// するため、両経路はこの関数を通す。エフェクトが無いクリップでは
 /// ベースをそのまま返す。スクリプトの読み込み・実行に失敗したら
 /// Err（呼び出し側はエフェクトなしとして扱い、エラーを表示する）。
-/// 適用結果は（ベースパス＋スクリプト内容＋パラメータ＋寸法）の
-/// ハッシュでキャッシュする。
+/// 適用結果はフレームと実行入力の内容ハッシュでキャッシュする。
 pub fn apply_script_effect(
     base: &Path,
     clip: &Clip,
@@ -110,17 +235,18 @@ pub fn apply_script_effect_with_dirs(
     // 長さがキーに無いと、時間依存スクリプトの結果が stale になる）。
     // #83: 参照文字列（セクション指定を含む）もキーに入れる。
     // 同一ファイルの別セクションは結果が違うため。
+    let info = script_clip_info(clip, at_ms);
     let key = format!(
-        "{}|ref={}|src={:016x}|{:?}|{}x{}|time={}|name={}|dur={}",
-        base.display(),
+        "base={:?}|frame={:016x}|dir={:?}|ref={:?}|src={:016x}|{:?}|{}x{}|{:?}",
+        base,
+        fnv1a(img.as_raw()),
+        scripts_dir,
         effect.script,
         fnv1a(&source_bytes),
         effect.params,
         width,
         height,
-        at_ms - clip.start_ms,
-        clip.name,
-        clip.duration_ms
+        info,
     );
     let out = out_dir.join(format!("s{:016x}.png", fnv1a(key.as_bytes())));
     if out.exists() {
@@ -138,12 +264,6 @@ pub fn apply_script_effect_with_dirs(
             (k.clone(), value)
         })
         .collect();
-    let info = studio_scripts::ClipInfo {
-        name: clip.name.clone(),
-        duration_ms: clip.duration_ms,
-        source: Some(clip.source.clone()),
-        time_ms: at_ms - clip.start_ms,
-    };
     let mut pixels = img.into_raw();
     let engine = studio_scripts::ScriptEngine::new();
     let run_result = if is_aviutl {
@@ -1711,6 +1831,87 @@ mod tests {
         // 2回目はキャッシュ（同じパス）が返る
         let again = apply_script_effect_with_dirs(&base, &clip, 0, &scripts, &out_dir).unwrap();
         assert_eq!(again, derived);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn preview_cache_hit_skips_render_and_revalidates_inputs() {
+        let dir = fx_dir("preview-cache");
+        let scripts = dir.join("scripts");
+        std::fs::create_dir_all(&scripts).unwrap();
+        let script = scripts.join("effect.lua");
+        std::fs::write(&script, "old").unwrap();
+        let base = dir.join("base.png");
+        std::fs::write(&base, "base").unwrap();
+        let out = dir.join("result.png");
+        std::fs::write(&out, "result").unwrap();
+        let clip = clip_with_effect("effect.lua");
+        let mut cache = ScriptPreviewCache::default();
+        let render = || Ok(out.clone());
+
+        assert_eq!(
+            cache.resolve(&base, &clip, 0, &scripts, &dir, render),
+            Ok(out.clone())
+        );
+        assert_eq!(
+            cache.resolve(&base, &clip, 0, &scripts, &dir, || panic!(
+                "cache hit rendered again"
+            )),
+            Ok(out.clone())
+        );
+        let miss = || Err("render was called".to_string());
+        assert_eq!(cache.resolve(&base, &clip, 1, &scripts, &dir, miss), miss());
+        cache
+            .resolve(&base, &clip, 0, &scripts, &dir, render)
+            .unwrap();
+        std::fs::write(&script, "new script bytes").unwrap();
+        assert_eq!(cache.resolve(&base, &clip, 0, &scripts, &dir, miss), miss());
+        cache
+            .resolve(&base, &clip, 0, &scripts, &dir, render)
+            .unwrap();
+        std::fs::write(&base, "new base bytes").unwrap();
+        assert_eq!(cache.resolve(&base, &clip, 0, &scripts, &dir, miss), miss());
+        cache
+            .resolve(&base, &clip, 0, &scripts, &dir, render)
+            .unwrap();
+        studio_scripts::set_enabled(&scripts, "effect.lua", false).unwrap();
+        assert_eq!(cache.resolve(&base, &clip, 0, &scripts, &dir, miss), miss());
+        studio_scripts::set_enabled(&scripts, "effect.lua", true).unwrap();
+        cache
+            .resolve(&base, &clip, 0, &scripts, &dir, render)
+            .unwrap();
+        std::fs::remove_file(&out).unwrap();
+        assert_eq!(cache.resolve(&base, &clip, 0, &scripts, &dir, miss), miss());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn rendered_script_frame_changes_when_same_path_pixels_change() {
+        let dir = fx_dir("updated-base");
+        let scripts = dir.join("scripts");
+        std::fs::create_dir_all(&scripts).unwrap();
+        std::fs::write(scripts.join("noop.lua"), "-- no change").unwrap();
+        let base = dir.join("base.png");
+        let clip = clip_with_effect("noop.lua");
+        let output = dir.join("out");
+        let mut cache = ScriptPreviewCache::default();
+        let mut render = |rgba| {
+            image::RgbaImage::from_pixel(1, 1, image::Rgba(rgba))
+                .save(&base)
+                .unwrap();
+            cache
+                .resolve(&base, &clip, 0, &scripts, &output, || {
+                    apply_script_effect_with_dirs(&base, &clip, 0, &scripts, &output)
+                })
+                .unwrap()
+        };
+        let first = render([10, 20, 30, 255]);
+        let second = render([60, 70, 80, 255]);
+        assert_ne!(first, second);
+        assert_eq!(
+            image::open(second).unwrap().to_rgba8().get_pixel(0, 0).0,
+            [60, 70, 80, 255]
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

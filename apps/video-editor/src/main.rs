@@ -20,6 +20,26 @@ use studio_core::{apply, Command, History, Project, TrackKind};
 // catalog（studio-mcp と同じ実装を使うためアプリ外へ移設した）。
 use studio_scripts::catalog as extensions;
 
+#[derive(Default)]
+struct ScriptPreview {
+    frame: Option<std::path::PathBuf>,
+    error: Option<String>,
+    cache: media::ScriptPreviewCache,
+}
+
+impl ScriptPreview {
+    fn clear_if_missing(
+        &mut self,
+        input: Option<std::path::PathBuf>,
+    ) -> Option<std::path::PathBuf> {
+        if input.is_none() {
+            self.frame = None;
+            self.error = None;
+        }
+        input
+    }
+}
+
 struct Model {
     _window: WindowId,
     history: History,
@@ -49,8 +69,7 @@ struct Model {
     script_param_input: Option<edit::ScriptParamSession>,
     prev_l_down: bool,
     prev_p_down: bool,
-    script_frame: Option<std::path::PathBuf>,
-    script_error: Option<String>,
+    script_preview: ScriptPreview,
     // Issue #43: S キー（分割）の前回状態。
     prev_s_down: bool,
     // Issue #51: ゲインスライダーのドラッグ中かどうか。
@@ -491,8 +510,7 @@ fn model(app: &App) -> Model {
         script_param_input: None,
         prev_l_down: false,
         prev_p_down: false,
-        script_frame: None,
-        script_error: None,
+        script_preview: ScriptPreview::default(),
         prev_t_down: false,
         prev_s_down: false,
         prev_x_down: false,
@@ -1432,8 +1450,7 @@ fn update_script_frame(app: &App, model: &mut Model) {
         .filter(|c| c.script_effect.is_some())
         .cloned();
     let Some(clip) = clip else {
-        model.script_frame = None;
-        model.script_error = None;
+        model.script_preview.clear_if_missing(None);
         return;
     };
     let source_time = media::source_time_ms(&clip, model.playhead_ms).unwrap_or(0);
@@ -1451,20 +1468,23 @@ fn update_script_frame(app: &App, model: &mut Model) {
             .frame_path(&clip.source, source_time)
             .map(|p| p.to_path_buf())
     });
-    let Some(base) = base else {
-        model.script_frame = None;
+    let Some(base) = model.script_preview.clear_if_missing(base) else {
         return;
     };
     let out_dir = media::media_dir().join("scriptfx");
-    match media::apply_script_effect(&base, &clip, model.playhead_ms, &out_dir) {
+    match model
+        .script_preview
+        .cache
+        .apply(&base, &clip, model.playhead_ms, &out_dir)
+    {
         Ok(path) => {
-            model.script_error = None;
+            model.script_preview.error = None;
             if !model.textures.contains_key(&path) {
                 if let Ok(texture) = wgpu::Texture::from_path(app, &path) {
                     model.textures.insert(path.clone(), texture);
                 }
             }
-            if model.script_frame.as_deref() != Some(path.as_path()) {
+            if model.script_preview.frame.as_deref() != Some(path.as_path()) {
                 let script = clip
                     .script_effect
                     .as_ref()
@@ -1476,14 +1496,14 @@ fn update_script_frame(app: &App, model: &mut Model) {
                     script,
                     path.display()
                 );
-                model.script_frame = Some(path);
+                model.script_preview.frame = Some(path);
             }
         }
         Err(e) => {
-            model.script_frame = None;
-            if model.script_error.as_deref() != Some(e.as_str()) {
+            model.script_preview.frame = None;
+            if model.script_preview.error.as_deref() != Some(e.as_str()) {
                 println!("script error: {e}");
-                model.script_error = Some(e);
+                model.script_preview.error = Some(e);
             }
         }
     }
@@ -2568,7 +2588,8 @@ fn view(app: &App, model: &Model, frame: Frame) {
                 None
             };
             let texture = model
-                .script_frame
+                .script_preview
+                .frame
                 .as_ref()
                 .and_then(|p| model.textures.get(p))
                 .or_else(|| composite_path.as_ref().and_then(|p| model.textures.get(p)))
@@ -2592,7 +2613,7 @@ fn view(app: &App, model: &Model, frame: Frame) {
                     .x_y(pvx, pvy)
                     .w_h(PREVIEW_W, PREVIEW_H);
             }
-            let label = if let Some(err) = &model.script_error {
+            let label = if let Some(err) = &model.script_preview.error {
                 format!("{} @ {}ms (script error: {err})", clip.name, source_time)
             } else if clip.cutout {
                 format!("{} @ {}ms (cutout)", clip.name, source_time)
@@ -2825,6 +2846,19 @@ fn view(app: &App, model: &Model, frame: Frame) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_script_preview_input_clears_stale_frame_and_error() {
+        let mut preview = ScriptPreview {
+            frame: Some("old.png".into()),
+            error: Some("previous clip error".into()),
+            ..Default::default()
+        };
+
+        assert!(preview.clear_if_missing(None).is_none());
+        assert!(preview.frame.is_none());
+        assert!(preview.error.is_none());
+    }
 
     #[test]
     fn gesture_snapshot_skips_unchanged_state() {
