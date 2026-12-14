@@ -1,0 +1,29 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.21s
+warning: the following packages contain code that will be rejected by a future version of Rust: noise v0.7.0
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+     Running unittests src/main.rs (target/debug/build/daw/00ede8f460081cac/out/daw-00ede8f460081cac)
+
+running 5 tests
+test tests::placing_a_note_keeps_a_tone_assigned_track ... ok
+test tests::placing_a_note_keeps_an_already_assigned_instrument ... ok
+test tests::rejected_note_placement_does_not_assign_an_instrument ... ok
+test tests::note_placement_and_default_synth_undo_as_one_step ... ok
+test tests::placing_a_note_on_an_instrumentless_track_assigns_the_default_synth ... FAILED
+
+failures:
+
+---- tests::placing_a_note_on_an_instrumentless_track_assigns_the_default_synth stdout ----
+
+thread 'tests::placing_a_note_on_an_instrumentless_track_assigns_the_default_synth' (13693) panicked at apps/daw/src/main.rs:4292:9:
+assertion `left == right` failed
+  left: None
+ right: Some(Synth { waveform: Triangle })
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    tests::placing_a_note_on_an_instrumentless_track_assigns_the_default_synth
+
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 204 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p daw --bin daw`

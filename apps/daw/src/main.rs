@@ -1989,6 +1989,36 @@ fn finish_gesture_snapshot(history: &mut History, before: &mut Option<Project>) 
     *before = None;
 }
 
+/// ピアノロールのノート配置コマンドを適用する（Issue #90、ADR-0026）。
+/// 配置先トラックの実効楽器（音色割り当て込み、ADR-0018）が無ければ、
+/// 既定シンセ（ADR-0022）の `SetTrackInstrument` を同じ操作単位で先に
+/// 適用する。1回の Undo で配置と割り当てが一緒に戻り、配置が弾かれた
+/// ときは割り当ても残らない。割り当て済みのトラックは差し替えない。
+fn apply_note_placement(
+    history: &mut History,
+    command: &Command,
+) -> Result<Option<u64>, studio_core::CommandError> {
+    let project = history.project();
+    let needs_instrument = match command {
+        Command::AddNote { clip_id, .. } => project
+            .clip(*clip_id)
+            .filter(|(track, _)| project.effective_instrument(track).is_none())
+            .map(|(track, _)| track.id),
+        _ => None,
+    };
+    let Some(track_id) = needs_instrument else {
+        return history.apply(command);
+    };
+    let results = history.apply_group(&[
+        Command::SetTrackInstrument {
+            track_id,
+            instrument: Some(studio_core::Instrument::default_synth()),
+        },
+        command.clone(),
+    ])?;
+    Ok(results.into_iter().last().flatten())
+}
+
 /// ピアノロールを開けるクリップかどうか（Issue #69）。
 /// ノートクリップと素材なしクリップは常に対象。素材のある
 /// クリップは、楽器のあるトラックのものだけを意図的な導線として
@@ -2070,7 +2100,7 @@ fn handle_roll_pointer(app: &App, model: &mut Model, lx: f32, ly: f32, left_down
             model.roll_before = Some(model.history.project().clone());
             model.last_roll_cmd = None;
         } else if let Some(cmd) = roll.place_command(win.w(), win.h(), &clip, lx, ly) {
-            match model.history.apply(&cmd) {
+            match apply_note_placement(&mut model.history, &cmd) {
                 Ok(_) => {
                     let placed_index = model
                         .history
@@ -4239,6 +4269,148 @@ fn engine_demo() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 空のクリップを持つ（楽器なしの）トラック1本のプロジェクト。
+    fn project_with_note_clip() -> (History, u64, u64) {
+        let mut history = History::new(Project::new("place"));
+        let track_id = history
+            .apply(&Command::AddTrack {
+                name: "Keys".into(),
+                kind: TrackKind::Audio,
+            })
+            .unwrap()
+            .unwrap();
+        let clip_id = history
+            .apply(&Command::AddClip {
+                track_id,
+                name: "notes".into(),
+                start_ms: 0,
+                duration_ms: 2_000,
+                source: String::new(),
+            })
+            .unwrap()
+            .unwrap();
+        (history, track_id, clip_id)
+    }
+
+    fn place_c4(clip_id: u64) -> Command {
+        Command::AddNote {
+            clip_id,
+            pitch: 60,
+            start_ms: 0,
+            duration_ms: 500,
+            velocity: 100,
+        }
+    }
+
+    #[test]
+    fn placing_a_note_on_an_instrumentless_track_assigns_the_default_synth() {
+        // Issue #90: 楽器なしトラックへのノート配置は、既定シンセの
+        // 割り当てを伴い、追加操作なしで鳴る。ダンプにも現れる。
+        let (mut history, track_id, clip_id) = project_with_note_clip();
+        assert_eq!(history.project().track(track_id).unwrap().instrument, None);
+        apply_note_placement(&mut history, &place_c4(clip_id)).unwrap();
+        let track = history.project().track(track_id).unwrap();
+        assert_eq!(
+            track.instrument,
+            Some(studio_core::Instrument::default_synth())
+        );
+        assert!(history.project().dump_json().contains("\"synth\""));
+        let mix = audio::render_mix(history.project(), &HashMap::new(), 0, 500, RATE);
+        let peak = mix.iter().fold(0.0f32, |a, &b| a.max(b.abs()));
+        assert!(
+            peak > 0.1,
+            "placed note must sound without assignment: {peak}"
+        );
+    }
+
+    #[test]
+    fn note_placement_and_default_synth_undo_as_one_step() {
+        // Issue #90: 配置は1操作。Undo 1回で、ノートも自動割り当ても
+        // 配置前（楽器なし・ノートなし）に戻り、Redo 1回で両方戻る。
+        let (mut history, track_id, clip_id) = project_with_note_clip();
+        let before = history.project().dump_json();
+        apply_note_placement(&mut history, &place_c4(clip_id)).unwrap();
+        let placed = history.project().dump_json();
+        assert!(history.undo());
+        assert_eq!(history.project().dump_json(), before);
+        assert_eq!(history.project().track(track_id).unwrap().instrument, None);
+        assert!(history.redo());
+        assert_eq!(history.project().dump_json(), placed);
+    }
+
+    #[test]
+    fn placing_a_note_keeps_an_already_assigned_instrument() {
+        // Issue #90: 楽器が割り当て済みなら差し替えない。
+        let (mut history, track_id, clip_id) = project_with_note_clip();
+        let sampler = studio_core::Instrument::Sampler {
+            source: "tone.wav".into(),
+            root_note: 60,
+        };
+        history
+            .apply(&Command::SetTrackInstrument {
+                track_id,
+                instrument: Some(sampler.clone()),
+            })
+            .unwrap();
+        apply_note_placement(&mut history, &place_c4(clip_id)).unwrap();
+        assert_eq!(
+            history.project().track(track_id).unwrap().instrument,
+            Some(sampler)
+        );
+        // 履歴は1件だけ（ノート追加）。Undo で割り当て前に戻らない。
+        assert!(history.undo());
+        assert!(history
+            .project()
+            .track(track_id)
+            .unwrap()
+            .instrument
+            .is_some());
+    }
+
+    #[test]
+    fn placing_a_note_keeps_a_tone_assigned_track() {
+        // Issue #90: 音色（ADR-0018）が割り当て済みのトラックも、実効
+        // 楽器があるので、直接の楽器を足して音色参照を上書きしない。
+        let (mut history, track_id, clip_id) = project_with_note_clip();
+        let tone_id = history
+            .apply(&Command::AddTone {
+                name: "lead".into(),
+                instrument: studio_core::Instrument::Sampler {
+                    source: "tone.wav".into(),
+                    root_note: 60,
+                },
+            })
+            .unwrap()
+            .unwrap();
+        history
+            .apply(&Command::SetTrackTone {
+                track_id,
+                tone_id: Some(tone_id),
+            })
+            .unwrap();
+        apply_note_placement(&mut history, &place_c4(clip_id)).unwrap();
+        let track = history.project().track(track_id).unwrap();
+        assert_eq!(track.tone_id, Some(tone_id));
+        assert_eq!(track.instrument, None);
+    }
+
+    #[test]
+    fn rejected_note_placement_does_not_assign_an_instrument() {
+        // Issue #90: ノート追加が弾かれたら、自動割り当てだけが残らない。
+        let (mut history, track_id, clip_id) = project_with_note_clip();
+        let before = history.project().dump_json();
+        let bad = Command::AddNote {
+            clip_id,
+            pitch: 60,
+            start_ms: 5_000, // クリップの外
+            duration_ms: 500,
+            velocity: 100,
+        };
+        assert!(apply_note_placement(&mut history, &bad).is_err());
+        assert_eq!(history.project().dump_json(), before);
+        assert_eq!(history.project().track(track_id).unwrap().instrument, None);
+    }
 
     #[test]
     fn gesture_snapshot_skips_unchanged_state() {

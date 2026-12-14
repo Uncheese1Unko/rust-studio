@@ -1,0 +1,26 @@
+# Issue #90 実アプリ駆動の実行記録（2026-12-12、実行環境: この worktree のサンドボックス）
+
+結果: 未実行（環境の前提が無く、GUI を起動できなかった）。PASS/FAIL の判定は出していない。
+
+確認した事実:
+- `which xdotool` → 見つからない（drive.sh の入力送出に必須）。
+- `ls /usr/share/vulkan/icd.d/` → ディレクトリなし。lavapipe（lvp_icd.json）が無い。
+- 実際に Xvfb :97 上で `target/debug/daw` を起動した結果:
+    elements: timeline, timeline.ruler, timeline.playhead, timeline.track.1, timeline.clip.2, timeline.clip.3
+    thread 'main' panicked at apps/daw/src/main.rs:454:10:
+    called `Result::unwrap()` on an `Err` value: NoAvailableAdapter
+  wgpu のアダプタが無いため、ウィンドウを作る前に落ちる。
+
+drive.sh について:
+- 駆動の手順（Keys=楽器なしクリップにノート配置 → 再生 → Undo 1回 → 再配置 → Pad=サンプラー割り当て済みに配置）と、
+  保存済みプロジェクトファイルの中身で判定するアサーション（Undo 後 `null 0`、配置後 `synth triangle 1`、
+  Pad は `sampler … 1` のまま）を書いた。構文は `bash -n` で確認したが、**一度も実行していない**。
+- クリック座標は他の駆動（#104 等）のレイアウト定数（ヘッダー 120px、ルーラー 24px、トラック 48px、表示 10 秒）から
+  計算した値で、実機で当たるかは未確認。
+
+代わりに担保している範囲:
+- 同じ経路（`apply_note_placement`）を単体テストで検証済み（レポート参照）。ダンプ表現・Undo 1回・失敗時の巻き戻し・
+  割り当て済みトラックの非差し替えが対象。
+- 画面表示（見出しの `instrument: synth (triangle)`、再生の進行）と、実際の GUI ジェスチャが同じ経路を通ることは
+  この環境では未検証。xdotool と lavapipe（mesa-vulkan-drivers）が使える環境で `bash drive.sh` を実行し、
+  drive-output.txt を `DRIVE OK` のログで置き換えること。

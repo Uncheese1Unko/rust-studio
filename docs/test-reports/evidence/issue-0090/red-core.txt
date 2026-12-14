@@ -1,0 +1,34 @@
+   Compiling crossbeam-utils v0.8.23
+   Compiling proc-macro2 v1.0.107
+   Compiling crossbeam-epoch v0.9.21
+   Compiling crossbeam-deque v0.8.8
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling rayon-core v1.13.0
+   Compiling serde_core v1.0.229
+   Compiling zmij v1.0.23
+   Compiling either v1.19.0
+   Compiling serde v1.0.229
+   Compiling syn v3.0.10
+   Compiling serde_json v1.0.154
+   Compiling memchr v2.8.3
+   Compiling rayon v1.12.0
+   Compiling itoa v1.0.19
+   Compiling serde_derive v1.0.229
+   Compiling midly v0.5.3
+   Compiling studio-core v0.1.0 (/home/hatch/workspace/repos/rust-studio-90/crates/studio-core)
+error[E0599]: no method named `apply_group` found for struct `History` in the current scope
+   --> crates/studio-core/tests/history_tests.rs:262:10
+    |
+261 |     history
+262 |         .apply_group(&[
+    |          ^^^^^^^^^^^ method not found in `History`
+
+error[E0599]: no method named `apply_group` found for struct `History` in the current scope
+   --> crates/studio-core/tests/history_tests.rs:293:26
+    |
+293 |     let result = history.apply_group(&[
+    |                          ^^^^^^^^^^^ method not found in `History`
+
+For more information about this error, try `rustc --explain E0599`.
+error: could not compile `studio-core` (test "history_tests") due to 2 previous errors
