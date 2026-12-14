@@ -17,6 +17,6 @@
 ## 検証
 
 - Rust 1.92.0: `cargo test --locked --workspace` が551件合格（動画エディタ113件、変更前110件）。`cargo fmt --all --check` と `git diff --check` が合格。
-- この環境で `scripts/verify.sh` は Clippy で停止。変更前の `b2f31a4` でも同じ `needless_range_loop` 2件（`aviutl.rs:745,1095`）を再現。ベースの GitHub CI は緑。今回の変更の GitHub CI は未実行。
-- 実アプリのバイナリはビルド成功。仮想画面は Xvfb がソケットを確保できず、実アプリ上の表示とスクリーンショットは未確認。
-- 独立レビュー未実施。push・マージ・イシューの close は行っていない。
+- この環境で `scripts/verify.sh` は Clippy で停止。変更前の `b2f31a4` でも同じ `needless_range_loop` 2件（`aviutl.rs:745,1095`）を再現。ベースの GitHub CI は緑。作業ブランチのコミット `f234e51` でも [GitHub CI](https://github.com/Uncheese1Unko/rust-studio/actions/runs/49276452037) が成功。
+- 実アプリを Xvfb + lavapipe で起動。0 ms では悪意のないテスト用 Lua が意図どおりエラー表示を出すことを [画面](evidence/issue-0088/before.png) で確認。ルーラーをクリックして 5000 ms に移動し、素材のないクリップに切り替わると、前のエラーが消えて通常のスクリプト名に戻ることを [画面](evidence/issue-0088/missing.png) で確認。物理ディスプレイ／Windows は未検証。
+- 独立レビュー未実施。作業ブランチに push 済み。マージ・イシューの close は行っていない。
