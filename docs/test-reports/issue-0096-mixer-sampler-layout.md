@@ -68,3 +68,7 @@ tall caption=316 pitch=123
 ## コードレビュー
 
 独立した `code-reviewer` が `0398d8e` からのステージ済み差分を確認し、初回で **APPROVE**。修正必須の指摘なし。追加 3 件と描画画像 3 枚を確認し、全件再実行でも 543 件合格、11 件失敗だった。実ウィンドウでの確認と push 後の CI はレビュー時点で未実施。
+
+## GitHub Actions
+
+実装コミット [f78b671](https://github.com/Uncheese1Unko/rust-studio/commit/f78b6710c27a806e1a4de0c8aff6976cdb5cf6ab) の [CI #177](https://github.com/Uncheese1Unko/rust-studio/actions/runs/49457592864) は Ubuntu 上で成功した。`cargo fmt --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace` がすべて合格。[verify ジョブ](https://github.com/Uncheese1Unko/rust-studio/actions/runs/49457592864/job/152246385450) のテスト結果を合計し、追加 3 件を含む **554 件合格、失敗 0 件、無視 0 件** を確認した。
