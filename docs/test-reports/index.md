@@ -98,3 +98,4 @@ PBI の完了時に、受け入れ条件ごとの結果と証拠をここに残�
 | 2026-12-10 | #102 studio-api がプロジェクトファイルを読み込める | [issue-0102-api-project-file.md](issue-0102-api-project-file.md) |
 | 2026-12-12 | #90 ピアノロールで新規トラックにノートを置いても音が出ない | [issue-0090-note-placement-default-synth.md](issue-0090-note-placement-default-synth.md) |
 | 2026-12-14 | #88 スクリプトプレビューのキャッシュとエラー表示（レビュー待ち） | [issue-0088-script-preview-cache.md](issue-0088-script-preview-cache.md) |
+| 2026-12-15 | #96 ミキサー下部とサンプラーの重なり | [issue-0096-mixer-sampler-layout.md](issue-0096-mixer-sampler-layout.md) |

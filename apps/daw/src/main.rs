@@ -17,6 +17,7 @@ mod effects;
 mod fxpanel;
 mod mixer;
 mod palette;
+mod panels;
 mod pianoroll;
 mod pitch;
 mod plugin;
@@ -3639,29 +3640,35 @@ fn view(app: &App, model: &Model, frame: Frame) {
         }
     }
 
+    // 下部の配置はチップの折り返しと選択中の FX の行数を含めて決める。
+    let project = model.history.project();
+    let track = model.selected_track.and_then(|id| project.track(id));
+    let effects = track.map(|t| t.effects.as_slice()).unwrap_or(&[]);
+    let selected = track.and_then(|t| fx_selection(model, t.id, effects.len()));
+    let selected_effect = selected.map(|i| &effects[i].effect);
+    let layout = panels::layout(
+        win.w(),
+        win.h(),
+        project.tracks.len(),
+        &project.tones,
+        effects.len(),
+        selected_effect,
+    );
+
     // 色選択パネル（Issue #58）: トランスポートの下。TRACK 行は選択中
     // トラック、CLIP 行は選択中トラックの再生位置にあるクリップが対象。
     // 現在の色のスウォッチにはウォームブラックの枠を付ける。
     {
-        let count = model.history.project().tracks.len();
-        let top = palette::panel_top(count);
+        let top = layout.color.y + panels::LABEL_Y;
         draw_rounded_rect(
             &draw,
             win,
-            mixer::Rect {
-                x: 8.0,
-                y: top - 8.0,
-                w: win.w() - 16.0,
-                h: palette::panel_height(),
-            },
+            layout.color,
             theme::PANEL_CORNER_RADIUS,
             theme::PANEL,
         );
         draw_panel_label(&draw, win, theme::COLOR_LABEL, 40.0, top);
-        let selected_track = model
-            .selected_track
-            .and_then(|id| model.history.project().track(id));
-        let playhead_clip = selected_track.and_then(|t| {
+        let playhead_clip = track.and_then(|t| {
             t.clips
                 .iter()
                 .find(|c| timeline::clip_is_playing(c, model.playhead_ms))
@@ -3670,7 +3677,7 @@ fn view(app: &App, model: &Model, frame: Frame) {
             (
                 palette::PaletteTarget::Track,
                 "TRACK",
-                selected_track.and_then(|t| t.color),
+                track.and_then(|t| t.color),
             ),
             (
                 palette::PaletteTarget::Clip,
@@ -3743,26 +3750,16 @@ fn view(app: &App, model: &Model, frame: Frame) {
     // プロジェクトの音色一覧で、選択中トラックに割り当て中のものは
     // アクセント色で灯す。末尾は作成／削除ボタン。
     {
-        let project = model.history.project();
-        let count = project.tracks.len();
-        let top = tones::panel_top(count);
+        let top = layout.tones.y + panels::LABEL_Y;
         draw_rounded_rect(
             &draw,
             win,
-            mixer::Rect {
-                x: 8.0,
-                y: top - 8.0,
-                w: win.w() - 16.0,
-                h: tones::panel_height(&project.tones, win.w() - 16.0),
-            },
+            layout.tones,
             theme::PANEL_CORNER_RADIUS,
             theme::PANEL,
         );
         draw_panel_label(&draw, win, theme::TONES_LABEL, 40.0, top);
-        let assigned = model
-            .selected_track
-            .and_then(|id| project.track(id))
-            .and_then(|t| t.tone_id);
+        let assigned = track.and_then(|t| t.tone_id);
         let (lx, ly) = rect_center(
             win,
             8.0,
@@ -3819,26 +3816,12 @@ fn view(app: &App, model: &Model, frame: Frame) {
     // バイパス中はその旨を添える）、選択中スロットのパラメータを
     // スライダー行で出す。
     {
-        let project = model.history.project();
-        let count = project.tracks.len();
         let limit_x = win.w() - 16.0;
-        let top = fxpanel::panel_top(count, &project.tones, limit_x);
-        let track = model.selected_track.and_then(|id| project.track(id));
-        let effects: &[studio_core::EffectSlot] =
-            track.map(|t| t.effects.as_slice()).unwrap_or(&[]);
-        let selected = model
-            .selected_track
-            .and_then(|id| fx_selection(model, id, effects.len()));
-        let selected_effect = selected.map(|i| &effects[i].effect);
+        let top = layout.effects.y + panels::LABEL_Y;
         draw_rounded_rect(
             &draw,
             win,
-            mixer::Rect {
-                x: 8.0,
-                y: top - 8.0,
-                w: win.w() - 16.0,
-                h: fxpanel::panel_height(effects.len(), selected_effect, limit_x),
-            },
+            layout.effects,
             theme::PANEL_CORNER_RADIUS,
             theme::PANEL,
         );
@@ -3995,8 +3978,24 @@ fn view(app: &App, model: &Model, frame: Frame) {
         }
     }
 
-    // ピッチ表示（Issue #18）: 再生ヘッド位置の音声クリップのピッチ。
-    let pitch_label = model.history.project().tracks.iter().find_map(|t| {
+    let panel = layout.sampler;
+    let keys = layout.keyboard();
+    let (kx, ky) = rect_center(win, keys.x, keys.y, keys.w, keys.h);
+    if layout.side_by_side() {
+        draw_rounded_rect(&draw, win, panel, theme::PANEL_CORNER_RADIUS, theme::PANEL);
+    }
+    // 長いクリップ名や素材名も、隣のパネルや鍵盤へはみ出させない。
+    let caption = |text: &str, x: f32, y: f32, w: f32, size: u32, c: theme::Rgb| {
+        // nannou 0.19 は scissor の下端を wgpu の上端として渡すため、ここだけ y を反転する。
+        draw.scissor(Rect::from_x_y_w_h(x, -y, w, 16.0))
+            .text(text)
+            .x_y(x, y)
+            .no_line_wrap()
+            .font_size(size)
+            .color(rgb(c.0, c.1, c.2));
+    };
+    // ピッチ表示（Issue #18）も鍵盤の下へ移し、FX の行を覆わないようにする。
+    let pitch_label = project.tracks.iter().find_map(|t| {
         if t.kind != studio_core::TrackKind::Audio {
             return None;
         }
@@ -4006,25 +4005,29 @@ fn view(app: &App, model: &Model, frame: Frame) {
             .map(|c| format!("pitch: {} {:+.1} st", c.name, c.pitch_semitones))
     });
     if let Some(label) = pitch_label {
-        let c = pitch_label_color();
-        draw.text(&label)
-            .x_y(-win.w() / 2.0 + 130.0, -win.h() / 2.0 + 16.0)
-            .font_size(12)
-            .color(rgb(c.0, c.1, c.2));
+        let (x, y) = if layout.side_by_side() {
+            (kx, ky - 27.0)
+        } else {
+            (130.0 - win.w() / 2.0, ky - 36.0)
+        };
+        caption(&label, x, y, keys.w, 12, pitch_label_color());
     }
 
-    // サンプラーの鍵盤（Issue #19）: 13 鍵を下部に描き、発音中を灯す。
+    // サンプラーの鍵盤（Issue #19）: 13 鍵を描き、発音中を灯す。
     {
-        draw_panel_label(&draw, win, theme::SAMPLER_LABEL, 40.0, win.h() - 100.0);
+        draw_panel_label(
+            &draw,
+            win,
+            theme::SAMPLER_LABEL,
+            panel.x + 32.0,
+            panel.y + panels::LABEL_Y,
+        );
         let active: Vec<i32> = model
             .sampler
             .as_ref()
             .map(|s| s.active_notes())
             .unwrap_or_default();
-        let key_w = 30.0f32;
-        let key_h = 34.0f32;
-        let x0 = -win.w() / 2.0 + 24.0;
-        let y = -win.h() / 2.0 + 52.0;
+        let key_w = keys.w / 13.0;
         for i in 0..13i32 {
             let is_active = active.contains(&i);
             // 鍵は角丸チップ（Issue #26）: 白鍵はペールクリーム面＋
@@ -4038,10 +4041,10 @@ fn view(app: &App, model: &Model, frame: Frame) {
                 (theme::LINE, theme::PANEL)
             };
             let chip = mixer::Rect {
-                x: 24.0 + i as f32 * key_w + 1.5,
-                y: win.h() - 69.0,
+                x: keys.x + i as f32 * key_w + 1.5,
+                y: keys.y,
                 w: key_w - 3.0,
-                h: key_h,
+                h: keys.h,
             };
             draw_rounded_rect(&draw, win, chip, theme::CHIP_CORNER_RADIUS, edge);
             draw_rounded_rect(
@@ -4065,16 +4068,24 @@ fn view(app: &App, model: &Model, frame: Frame) {
             ),
             None => "sampler: (play keys A-K)".to_string(),
         };
-        draw.text(&sampler_label)
-            .x_y(x0 + 13.0 * key_w / 2.0, y + key_h / 2.0 + 12.0)
-            .font_size(11)
-            .color(rgb(theme::TEXT_SUB.0, theme::TEXT_SUB.1, theme::TEXT_SUB.2));
+        let (x, y, w) = if layout.side_by_side() {
+            // 見出しの右からパネル右端まで。
+            (
+                panel.x + panel.w / 2.0 + 36.0 - win.w() / 2.0,
+                ky + 28.0,
+                panel.w - 88.0,
+            )
+        } else {
+            (kx, ky + 29.0, keys.w)
+        };
+        caption(&sampler_label, x, y, w, 11, theme::TEXT_SUB);
         // 現在のピッチ: 発音中の音（最後に鳴らした音を優先）を、
         // 半音数と音名で大きく出す（Issue #26、デザイン文書の
         // ライブ感の要素）。
         if let Some(semi) = sampler::display_note(model.sampler_last, &active) {
+            let note_x = (keys.x + keys.w + panel.x + panel.w) / 2.0;
             draw.text(&format!("{:+} st · {}", semi, sampler::note_name(semi)))
-                .x_y(700.0 - win.w() / 2.0, y)
+                .x_y(note_x - win.w() / 2.0, ky)
                 .font_size(theme::VALUE_FONT_SIZE)
                 .color(rgb(theme::TEXT.0, theme::TEXT.1, theme::TEXT.2));
         }
